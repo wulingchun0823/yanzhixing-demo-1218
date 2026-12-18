@@ -1,20 +1,64 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>燕知行 · 访问验证</title><link rel="icon" href="data:,">
 <style id="skin">*{box-sizing:border-box}body{margin:0;background:#f5f0f1;color:#312529;font:15px system-ui;display:grid;min-height:100svh;place-items:center}form{background:white;width:min(90%,380px);padding:36px 28px;border-radius:22px;box-shadow:0 14px 56px #54243310}small,h1{color:#8c1d2c}h1{margin:10px 0;font:700 32px serif}p{color:#79666a;line-height:1.7}input,button{font:inherit;width:100%;padding:13px;border:1px solid #e4dadc;border-radius:12px;margin-top:12px}input:focus{outline-color:#8c1d2c}button{background:#8c1d2c;color:white;cursor:pointer}button:disabled{opacity:.65}output{display:block;margin-top:16px;color:#852237;font-size:13px}</style>
-<body><form><small>第 13 小组　/　课程演示</small><h1>燕知行</h1><p>仅供获准访问的同学和老师使用。<br>请勿转发密码或转载课程内容。</p><label>访问密码<input type="password" required autocomplete="off" autofocus></label><button>进入演示 →</button><output aria-live="polite">首次进入需加载约 42 MB，建议使用 Wi-Fi。</output></form>
+<body><form><small>第 13 小组　/　课程演示</small><h1>燕知行</h1><p>仅供获准访问的同学和老师使用。<br>请勿转发密码或转载课程内容。</p><label>访问密码<input name="access-password" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" autofocus></label><button type="submit">进入演示 →</button><output aria-live="polite">首次进入需加载约 42 MB，建议使用 Wi-Fi。解锁后本标签页刷新无需再次输入；关闭标签页或点击“锁定网站”后失效。</output></form>
 <script>
 (()=>{
 const form=document.querySelector('form'),btn=form.querySelector('button'),pw=form.querySelector('input'),msg=form.querySelector('output');
+const STORE='yzx-derived-key-v1';
+const enc=new TextEncoder(),decTxt=new TextDecoder();
+function decryptFailed(){const e=Error('decrypt');e.code='DECRYPT_FAILED';return e}
 function show(d,urls){
  window.deck={d,urls};document.querySelector('#skin').textContent=d.css;document.body.innerHTML=d.html.replace('yan.svg',urls['yan.svg']);
  for(const code of d.js){let el=document.createElement('script');el.textContent=code;document.body.append(el);if(!window.YZX)throw Error('app');if(!window.YZX.ready){const D=window.YZX;for(const x of [...D.tasks,...D.materials,...D.replays])if(x.file){x.path=x.file;x.file=urls[x.path]}D.ready=true}}
- document.querySelector('#lock').onclick=()=>top.location.reload();
+ document.querySelector('#lock').onclick=()=>{clearSession();top.location.reload()};
+}
+function clearSession(){try{sessionStorage.removeItem(STORE);for(const k of Object.keys(sessionStorage))if(k.startsWith('yzx-'))sessionStorage.removeItem(k)}catch{}}
+function readSaved(){
+ try{const s=JSON.parse(sessionStorage.getItem(STORE)||'null');if(!s||s.v!==1||typeof s.key!=='string')return null;const bin=atob(s.key);if(bin.length!==32)return null;const raw=new Uint8Array(32);for(let i=0;i<32;i++)raw[i]=bin.charCodeAt(i);return raw}catch{return null}
+}
+function saveKey(rawBuffer){
+ try{const raw=new Uint8Array(rawBuffer);let text='';for(let i=0;i<raw.length;i++)text+=String.fromCharCode(raw[i]);sessionStorage.setItem(STORE,JSON.stringify({v:1,key:btoa(text)}))}catch{}
 }
 if(parent!==window){try{if(parent.deck&&new URLSearchParams(location.search).has('phone')){show(parent.deck.d,parent.deck.urls);return}}catch{}}
 if(!crypto.subtle||location.protocol==='file:'){btn.disabled=true;msg.textContent='请从 HTTPS 网站或 localhost 打开，不能直接双击文件。';return}
+function busy(on){btn.disabled=on;pw.disabled=on}
 async function get(name){const res=await fetch(name,{cache:'no-store'});if(!res.ok)throw Error('fetch');return new Uint8Array(await res.arrayBuffer())}
-form.onsubmit=async e=>{e.preventDefault();btn.disabled=true;msg.textContent='正在验证…';let phase=0;
-try{const data=await get('entry.bin'),c=crypto.subtle;const base=await c.importKey('raw',new TextEncoder().encode(pw.value.trim()),'PBKDF2',false,['deriveKey']);pw.value='';const key=await c.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:data.slice(0,16)},base,{name:'AES-GCM',length:256},false,['decrypt']);
-const dec=(x,id)=>c.decrypt({name:'AES-GCM',iv:x.slice(0,12),additionalData:new TextEncoder().encode(id)},key,x.subarray(12));phase=1;const d=JSON.parse(new TextDecoder().decode(await dec(data.subarray(16),'entry')));phase=2;let done=0;const urls={};
-msg.textContent='验证通过，正在加载…';await Promise.all(d.parts.map(async (part,i)=>{const id='p'+i;const bytes=new Uint8Array(await dec(await get(id+'.bin'),id));for(const [name,mime,a,b] of part)urls[name]=URL.createObjectURL(new Blob([bytes.subarray(a,b)],{type:mime}));msg.textContent=`已解密 ${++done} / ${d.parts.length} 组资源`}));show(d,urls)
-}catch{msg.textContent=phase===1?'密码不正确或验证文件已损坏，请重试。':'资源加载失败，请检查网络或部署文件后刷新。';btn.disabled=false;pw.focus()}};
+async function decryptBytes(key,bytes,id){
+ try{return await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:enc.encode(id)},key,bytes.subarray(12))}catch{throw decryptFailed()}
+}
+async function decryptEntry(key,data){return JSON.parse(decTxt.decode(await decryptBytes(key,data.subarray(16),'entry')))}
+async function loadContent(key,d){
+ let done=0;const urls={};msg.textContent='验证通过，正在加载…';
+ await Promise.all(d.parts.map(async (part,i)=>{
+  const id='p'+i;const bytes=new Uint8Array(await decryptBytes(key,await get(id+'.bin'),id));
+  for(const [name,mime,a,b] of part)urls[name]=URL.createObjectURL(new Blob([bytes.subarray(a,b)],{type:mime}));
+  msg.textContent=`已解密 ${++done} / ${d.parts.length} 组资源`
+ }));
+ show(d,urls);
+}
+async function resumeSession(){
+ const raw=readSaved();if(!raw)return;
+ busy(true);msg.textContent='正在恢复本标签页的解锁状态…';
+ try{
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+  const data=await get('entry.bin');const d=await decryptEntry(key,data);await loadContent(key,d);
+ }catch(err){
+  busy(false);
+  if(err.code==='DECRYPT_FAILED'){clearSession();msg.textContent='本标签页的解锁已失效，请重新输入访问密码。';pw.focus()}
+  else{msg.textContent='无法恢复会话，请检查网络后刷新重试，或重新输入访问密码。'}
+ }
+}
+form.onsubmit=async e=>{
+ e.preventDefault();busy(true);msg.textContent='正在验证…';const password=pw.value.trim();pw.value='';
+ try{
+  const data=await get('entry.bin');const c=crypto.subtle;
+  const base=await c.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);
+  const key=await c.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:600000,salt:data.slice(0,16)},base,{name:'AES-GCM',length:256},true,['decrypt']);
+  const d=await decryptEntry(key,data);await loadContent(key,d);saveKey(await c.exportKey('raw',key));
+ }catch(err){
+  busy(false);if(err.code==='DECRYPT_FAILED')clearSession();
+  msg.textContent=err.code==='DECRYPT_FAILED'?'密码不正确或验证文件已损坏，请重试。':'资源加载失败，请检查网络或部署文件后刷新。';pw.focus()
+ }
+};
+resumeSession();
 })();</script></body></html>
